@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gestion des Tournois</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f6f8;color:#222}
+header{background:#1565c0;color:#fff;padding:14px 18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:20px;margin:0}
+select,input,button{padding:8px;border-radius:6px;border:1px solid #bbb;font-size:14px}
+button{background:#1565c0;color:#fff;border:none;cursor:pointer}
+button.sec{background:#eceff1;color:#222}
+nav{display:flex;gap:8px;padding:12px 18px 0;flex-wrap:wrap}
+nav button{background:#fff;color:#1565c0;border:1px solid #1565c0}
+nav button.actif{background:#1565c0;color:#fff}
+main{padding:18px;max-width:1000px;margin:auto}
+table{width:100%;border-collapse:collapse;background:#fff}
+th,td{padding:10px;border-bottom:1px solid #e0e0e0;text-align:left}
+th{background:#e3f2fd}
+form{background:#fff;padding:14px;border-radius:8px;display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.score{width:52px;text-align:center}
+#msg{padding:0 18px;color:#2e7d32}
+body:not(.admin) form,body:not(.admin) td button,body:not(.admin) td select,body:not(.admin) td input{display:none!important}
+</style></head><body>
+<header><h1>Gestion des Tournois</h1>
+<select id="tournoi"></select>
+<button class="sec" onclick="partager()">Partager le classement</button></header>
+<nav>
+<button data-onglet="classement" class="actif">Classement</button>
+<button data-onglet="matchs">Matchs</button>
+<button data-onglet="equipes">Equipes</button>
+<button data-onglet="joueurs">Joueurs</button>
+<button data-onglet="tournois">Tournois</button>
+</nav><p id="msg"></p><main id="contenu"></main>
+
+<script>
+let tournois=[],equipes=[],matchs=[],scores={},joueurs=[],onglet='classement';
+const $=id=>document.getElementById(id);
+const tid=()=>+$('tournoi').value||null;
+const nomEq=id=>(equipes.find(e=>e.id==id)||{}).nom||('#'+id);
+async function api(methode,url,corps){ if(arguments[0]!=='GET'&&sessionStorage.getItem('admin')!=='1'){alert('Connecte-toi en admin pour modifier');throw new Error('Admin requis');}
+ const r=await fetch(url,{method:methode,headers:{'Content-Type':'application/json'},
+  body:corps?JSON.stringify(corps):undefined});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok||j.success===false)throw new Error(j.message||('Erreur '+r.status));
+ return j.data;
+}
+function info(t){$('msg').textContent=t;setTimeout(()=>$('msg').textContent='',3000);}
+async function charger(){
+ tournois=await api('GET','/api/tournois');
+ const avant=$('tournoi').value;
+ $('tournoi').innerHTML=tournois.map(t=>'<option value="'+t.id+'">'+t.nom+' ('+(t.statut||'')+')</option>').join('');
+ if(avant)$('tournoi').value=avant;
+ const q=tid()?'?tournoiId='+tid():'';
+ equipes=await api('GET','/api/equipes'+q);
+ matchs=await api('GET','/api/matchs'+q);
+ joueurs=await api('GET','/api/joueurs');
+ scores={};(await api('GET','/api/scores')).forEach(s=>scores[s.matchId]=s);
+}
+ afficher();
+async function afficher(){
+ const c=$('contenu');
+ if(onglet==='classement'){
+  const lignes=await api('GET','/api/classement'+(tid()?'?tournoiId='+tid():''));
+  c.innerHTML='<table><tr><th>#</th><th>Equipe</th><th>Pts</th><th>J</th><th>V</th><th>N</th><th>D</th><th>BP</th><th>BC</th><th>Diff</th></tr>'+
+   lignes.map((l,i)=>'<tr><td>'+(i+1)+'</td><td>'+l.nom+'</td><td><b>'+l.points+'</b></td><td>'+l.joues+'</td><td>'+l.victoires+'</td><td>'+l.nuls+'</td><td>'+l.defaites+'</td><td>'+l.butsPour+'</td><td>'+l.butsContre+'</td><td>'+l.difference+'</td></tr>').join('')+'</table>';
+ }
+ if(onglet==='matchs'){
+  const opts=equipes.map(e=>'<option value="'+e.id+'">'+e.nom+'</option>').join('');
+  c.innerHTML='<form id="fMatch"><select id="m1">'+opts+'</select><span>vs</span><select id="m2">'+opts+'</select>'+
+   '<input type="datetime-local" id="mDate" required><input id="mLieu" placeholder="Lieu">'+
+   '<button>Ajouter le match</button></form>'+
+   '<table><tr><th>Date</th><th>Match</th><th>Score</th><th>Statut</th><th></th></tr>'+
+   matchs.map(m=>{const s=scores[m.id]||{};return '<tr>'+
+    '<td>'+(m.dateMatch||'').replace('T',' ').slice(0,16)+'</td>'+
+    '<td>'+nomEq(m.equipe1Id)+' - '+nomEq(m.equipe2Id)+'</td>'+
+    '<td><input class="score" type="number" min="0" id="s1-'+m.id+'" value="'+(s.score1??'')+'"> : '+
+    '<input class="score" type="number" min="0" id="s2-'+m.id+'" value="'+(s.score2??'')+'"> '+
+    '<button onclick="sauverScore('+m.id+')">OK</button></td>'+
+    '<td>'+(m.statut||'')+'</td>'+
+    '<td><button class="sec" onclick="supprimer(\'matchs\','+m.id+')">Supprimer</button></td></tr>';}).join('')+'</table>';
+  $('fMatch').onsubmit=async e=>{e.preventDefault();
+   try{await api('POST','/api/matchs',{tournoiId:tid(),equipe1Id:+$('m1').value,equipe2Id:+$('m2').value,
+    dateMatch:$('mDate').value,lieu:$('mLieu').value});info('Match ajoute');charger();}
+   catch(err){alert(err.message);}};
+ }
+ if(onglet==='tournois'){
+  const st=['A_VENIR','EN_COURS','TERMINE'];
+  c.innerHTML='<form id="fT"><input id="tNom" placeholder="Nom du tournoi" required>'+
+   '<input id="tDebut" type="date" required><input id="tFin" type="date" required>'+
+   '<select id="tStatut">'+st.map(x=>'<option>'+x+'</option>').join('')+'</select>'+
+   '<button>Creer le tournoi</button></form>'+
+   '<table><tr><th>Tournoi</th><th>Debut</th><th>Fin</th><th>Statut</th><th></th></tr>'+
+   tournois.map(t=>'<tr><td>'+t.nom+'</td><td>'+(t.dateDebut||'')+'</td><td>'+(t.dateFin||'')+'</td>'+
+    '<td><select onchange="statutTournoi('+t.id+',this.value)">'+
+    st.map(x=>'<option '+(x===t.statut?'selected':'')+'>'+x+'</option>').join('')+'</select></td>'+
+    '<td><button class="sec" onclick="supprimer(\'tournois\','+t.id+')">Supprimer</button></td></tr>').join('')+'</table>';
+  $('fT').onsubmit=async e=>{e.preventDefault();
+   try{await api('POST','/api/tournois',{nom:$('tNom').value,dateDebut:$('tDebut').value,
+    dateFin:$('tFin').value,statut:$('tStatut').value});info('Tournoi cree');charger();}
+   catch(err){alert(err.message);}};
+ }
+ if(onglet==='equipes'){
+  c.innerHTML='<form id="fEq"><input id="eNom" placeholder="Nom de l\'equipe" required>'+
+   '<input id="eVille" placeholder="Ville"><button>Ajouter</button></form>'+
+   '<table><tr><th>Equipe</th><th>Ville</th><th></th></tr>'+
+   equipes.map(e=>'<tr><td>'+e.nom+'</td><td>'+(e.ville||'')+'</td>'+
+    '<td><button class="sec" onclick="supprimer(\'equipes\','+e.id+')">Supprimer</button></td></tr>').join('')+'</table>';
+  $('fEq').onsubmit=async e=>{e.preventDefault();
+   try{await api('POST','/api/equipes',{nom:$('eNom').value,ville:$('eVille').value,tournoiId:tid()});
+    info('Equipe ajoutee');charger();}catch(err){alert(err.message);}};
+ }
+ if(onglet==='joueurs'){
+  const opts=equipes.map(e=>'<option value="'+e.id+'">'+e.nom+'</option>').join('');
+  const liste=[...joueurs].sort((a,b)=>(b.buts||0)-(a.buts||0));
+  c.innerHTML='<form id="fJ"><input id="jNom" placeholder="Nom du joueur" required>'+
+   '<input id="jPoste" placeholder="Poste"><input id="jNum" type="number" placeholder="Numero" style="width:80px">'+
+   '<select id="jEq">'+opts+'</select><button>Ajouter</button></form>'+
+   '<table><tr><th>Joueur</th><th>Equipe</th><th>Poste</th><th>Num</th><th>Buts</th><th></th></tr>'+
+   liste.map(j=>'<tr><td>'+j.nom+'</td><td>'+nomEq(j.equipeId)+'</td><td>'+(j.poste||'')+'</td><td>'+(j.numero??'')+'</td>'+
+    '<td><b>'+(j.buts||0)+'</b> <button onclick="but('+j.id+')">+1 but</button></td>'+
+    '<td><button class="sec" onclick="supprimer(\'joueurs\','+j.id+')">Supprimer</button></td></tr>').join('')+'</table>';
+  $('fJ').onsubmit=async e=>{e.preventDefault();
+   try{await api('POST','/api/joueurs',{nom:$('jNom').value,poste:$('jPoste').value,
+    numero:+$('jNum').value||null,equipeId:+$('jEq').value});info('Joueur ajoute');charger();}
+   catch(err){alert(err.message);}};
+ }
+}
+async function sauverScore(id){
+ try{await api('POST','/api/matchs/'+id+'/score',
+  {score1:+$('s1-'+id).value,score2:+$('s2-'+id).value});info('Score enregistre');charger();}
+ catch(e){alert(e.message);}
+}
+async function statutTournoi(id,statut){const t=tournois.find(x=>x.id==id);try{await api('PUT','/api/tournois/'+id,{nom:t.nom,dateDebut:t.dateDebut,dateFin:t.dateFin,statut:statut});info('Statut modifie');charger();}catch(e){alert(e.message);}}
+async function supprimer(type,id){
+ if(!confirm('Supprimer ?'))return;
+ try{await api('DELETE','/api/'+type+'/'+id);charger();}catch(e){alert(e.message);}
+}
+async function but(id){try{await api('POST','/api/joueurs/'+id+'/but');charger();}catch(e){alert(e.message);}}
+async function partager(){
+ const t=tournois.find(x=>x.id==tid())||{};
+ const lignes=await api('GET','/api/classement'+(tid()?'?tournoiId='+tid():''));
+ const texte='Classement - '+(t.nom||'')+' ('+(t.statut||'')+')\n\n'+lignes.map((l,i)=>
+  (i+1)+'. '+l.nom+' : '+l.points+' pts  J'+l.joues+' V'+l.victoires+' N'+l.nuls+' D'+l.defaites+'  Diff '+l.difference).join('\n');
+ if(navigator.share){navigator.share({text:texte});}
+ else{await navigator.clipboard.writeText(texte);info('Classement copie');}
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+ onglet=b.dataset.onglet;
+ document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('actif',x===b));
+ afficher();});
+$('tournoi').onchange=charger;
+charger().catch(e=>{$('contenu').textContent='Erreur : '+e.message;});
+</script><script>
+const b=document.createElement('button');
+b.style.cssText='position:fixed;top:12px;right:12px;z-index:9';
+function majB(){document.body.classList.toggle('admin',sessionStorage.getItem('admin')==='1');b.textContent=sessionStorage.getItem('admin')==='1'?'Admin connecte (deconnexion)':'Connexion admin';}
+b.onclick=()=>{if(sessionStorage.getItem('admin')==='1'){sessionStorage.removeItem('admin');}
+ else if(prompt('Mot de passe admin')==='admin123'){sessionStorage.setItem('admin','1');}
+ else{alert('Mot de passe incorrect');} majB();};
+majB();document.body.appendChild(b);
+</script>
+<script>
+const vraiFetch=window.fetch;
+window.fetch=function(url,opt){opt=opt||{};
+ const m=(opt.method||'GET').toUpperCase();
+ if(m!=='GET'&&sessionStorage.getItem('admin')!=='1'){
+  alert('Reserve a l admin : connecte-toi pour modifier');
+  return Promise.reject(new Error('Admin requis'));}
+ return vraiFetch(url,opt);};
+</script>
+</body></html>
